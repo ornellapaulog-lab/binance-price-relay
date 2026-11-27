@@ -1,5 +1,5 @@
 
-name: Consultar precio público Binance
+name: Consultar precios públicos Binance
 
 on:
   workflow_dispatch:
@@ -17,41 +17,54 @@ jobs:
       - name: Descargar repositorio
         uses: actions/checkout@v4
 
-      - name: Consultar Binance
+      - name: Consultar Binance USDT y USDC
         run: |
-          RESPUESTA=$(curl -sS --max-time 20 \
-            -H "Accept: application/json" \
-            "https://www.binance.com/bapi/fiat/v1/public/fiatpayment/agent/get-price?fiatCurrency=USD&cryptoCurrency=USDT&country=AR&businessType=BUY")
+          consultar_precio() {
+            MONEDA="$1"
+            ARCHIVO="$2"
 
-          echo "$RESPUESTA" > respuesta.json
+            URL="https://www.binance.com/bapi/fiat/v1/public/fiatpayment/agent/get-price?fiatCurrency=USD&cryptoCurrency=${MONEDA}&country=AR&businessType=BUY"
 
-          if ! jq -e '
-            .code == "000000" and
-            .success == true and
-            (.data.bestPrice | tonumber) > 0
-          ' respuesta.json > /dev/null; then
-            echo "Binance no entregó una cotización válida."
-            cat respuesta.json
-            exit 1
-          fi
+            RESPUESTA=$(curl -sS --max-time 20 \
+              -H "Accept: application/json" "$URL")
 
-          PRECIO=$(jq -r '.data.bestPrice' respuesta.json)
+            echo "$RESPUESTA" > respuesta.json
 
-          jq -n \
-            --arg precio "$PRECIO" \
-            --arg fecha "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-            '{
-              source: "Binance público",
-              bestPrice: ($precio | tonumber),
-              updatedAt: $fecha
-            }' > binance-price.json
+            if ! jq -e '
+              .code == "000000" and
+              .success == true and
+              (.data.bestPrice | tonumber) > 0
+            ' respuesta.json > /dev/null; then
+              echo "Binance no entregó una cotización válida para ${MONEDA}."
+              cat respuesta.json
+              return 1
+            fi
 
-      - name: Guardar cotización pública
+            PRECIO=$(jq -r '.data.bestPrice' respuesta.json)
+
+            jq -n \
+              --arg moneda "$MONEDA" \
+              --arg precio "$PRECIO" \
+              --arg fecha "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+              '{
+                source: "Binance público",
+                coin: $moneda,
+                bestPrice: ($precio | tonumber),
+                updatedAt: $fecha
+              }' > "$ARCHIVO"
+
+            echo "Cotización ${MONEDA} guardada: ${PRECIO}"
+          }
+
+          consultar_precio "USDT" "binance-price.json"
+          consultar_precio "USDC" "binance-usdc-price.json"
+
+      - name: Guardar cotizaciones públicas
         run: |
           git config --global user.name "github-actions[bot]"
           git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add binance-price.json
+          git add binance-price.json binance-usdc-price.json
           git diff --cached --quiet || (
-            git commit -m "Actualizar cotización pública Binance" &&
+            git commit -m "Actualizar cotizaciones públicas Binance" &&
             git push
           )
