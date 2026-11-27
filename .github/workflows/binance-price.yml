@@ -14,8 +14,10 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
+      - name: Descargar repositorio
+        uses: actions/checkout@v4
+
       - name: Consultar Binance
-        id: precio
         run: |
           RESPUESTA=$(curl -sS --max-time 20 \
             -H "Accept: application/json" \
