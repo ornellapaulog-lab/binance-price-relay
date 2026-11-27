@@ -4,28 +4,38 @@ name: Consultar precios públicos Binance
 on:
   workflow_dispatch:
   schedule:
-    - cron: "*/5 * * * *"
+    - cron: "2/5 * * * *"
 
 permissions:
   contents: write
 
+concurrency:
+  group: binance-price-update
+  cancel-in-progress: false
+
 jobs:
   consultar:
     runs-on: ubuntu-latest
+    timeout-minutes: 2
 
     steps:
       - name: Descargar repositorio
         uses: actions/checkout@v4
 
       - name: Consultar Binance USDT y USDC
+        shell: bash
         run: |
+          set -euo pipefail
+
           consultar_precio() {
             MONEDA="$1"
             ARCHIVO="$2"
 
             URL="https://www.binance.com/bapi/fiat/v1/public/fiatpayment/agent/get-price?fiatCurrency=USD&cryptoCurrency=${MONEDA}&country=AR&businessType=BUY"
 
-            RESPUESTA=$(curl -sS --max-time 20 \
+            echo "Consultando ${MONEDA}..."
+
+            RESPUESTA=$(curl -fsS --retry 2 --retry-delay 2 --max-time 20 \
               -H "Accept: application/json" "$URL")
 
             echo "$RESPUESTA" > respuesta.json
@@ -35,7 +45,7 @@ jobs:
               .success == true and
               (.data.bestPrice | tonumber) > 0
             ' respuesta.json > /dev/null; then
-              echo "Binance no entregó una cotización válida para ${MONEDA}."
+              echo "Error: Binance no entregó precio válido para ${MONEDA}."
               cat respuesta.json
               return 1
             fi
@@ -53,18 +63,23 @@ jobs:
                 updatedAt: $fecha
               }' > "$ARCHIVO"
 
-            echo "Cotización ${MONEDA} guardada: ${PRECIO}"
+            echo "${MONEDA} actualizado: ${PRECIO}"
           }
 
           consultar_precio "USDT" "binance-price.json"
           consultar_precio "USDC" "binance-usdc-price.json"
 
-      - name: Guardar cotizaciones públicas
+      - name: Guardar cotizaciones
         run: |
-          git config --global user.name "github-actions[bot]"
-          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
           git add binance-price.json binance-usdc-price.json
-          git diff --cached --quiet || (
-            git commit -m "Actualizar cotizaciones públicas Binance" &&
+
+          if git diff --cached --quiet; then
+            echo "Los precios no cambiaron."
+          else
+            git commit -m "Actualizar cotizaciones públicas Binance"
             git push
-          )
+          fi
+
