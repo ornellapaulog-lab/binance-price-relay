@@ -1,0 +1,55 @@
+
+name: Consultar precio público Binance
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "*/5 * * * *"
+
+permissions:
+  contents: write
+
+jobs:
+  consultar:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Consultar Binance
+        id: precio
+        run: |
+          RESPUESTA=$(curl -sS --max-time 20 \
+            -H "Accept: application/json" \
+            "https://www.binance.com/bapi/fiat/v1/public/fiatpayment/agent/get-price?fiatCurrency=USD&cryptoCurrency=USDT&country=AR&businessType=BUY")
+
+          echo "$RESPUESTA" > respuesta.json
+
+          if ! jq -e '
+            .code == "000000" and
+            .success == true and
+            (.data.bestPrice | tonumber) > 0
+          ' respuesta.json > /dev/null; then
+            echo "Binance no entregó una cotización válida."
+            cat respuesta.json
+            exit 1
+          fi
+
+          PRECIO=$(jq -r '.data.bestPrice' respuesta.json)
+
+          jq -n \
+            --arg precio "$PRECIO" \
+            --arg fecha "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            '{
+              source: "Binance público",
+              bestPrice: ($precio | tonumber),
+              updatedAt: $fecha
+            }' > binance-price.json
+
+      - name: Guardar cotización pública
+        run: |
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add binance-price.json
+          git diff --cached --quiet || (
+            git commit -m "Actualizar cotización pública Binance" &&
+            git push
+          )
